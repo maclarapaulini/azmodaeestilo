@@ -41,25 +41,48 @@ export async function azRedirecionarPorTipo(session) {
 
 // ---------------------------------------------------------------
 
+
 export async function azGetCurrentUser() {
-    const { data: { session } } = await supabase.auth.getSession();
+    // 1. Recupera o usuário autenticado no Supabase
+    const { data: { user }, error: authError } =
+        await supabase.auth.getUser();
 
-    if (!session) return null;
-
-    const { data: perfil, error } = await supabase
-        .from('usuarios')
-        .select('*')
-        .eq('auth_user_id', session.user.id)
-        .single();
-
-    if (error) {
-        console.error('[AUTH] Erro ao buscar perfil:', error);
+    if (authError) {
+        console.error('[AUTH] Erro ao identificar usuário:', authError);
         return null;
     }
 
-    return {
-        id: session.user.id,            // UUID do Supabase Auth
-        id_usuario: perfil.id_usuario,  // id inteiro da tabela usuarios (FKs)
+    if (!user) {
+        console.error('[AUTH] Nenhum usuário autenticado.');
+        return null;
+    }
+
+    console.log('[AUTH] Usuário autenticado:', user.id);
+
+    // 2. Busca o perfil na tabela usuarios
+    const { data: perfil, error: perfilError } = await supabase
+        .from('usuarios')
+        .select('*')
+        .eq('auth_user_id', user.id)
+        .maybeSingle();
+
+    if (perfilError) {
+        console.error('[AUTH] Erro ao buscar perfil:', perfilError);
+        return null;
+    }
+
+    if (!perfil) {
+        console.error(
+            '[AUTH] Perfil não encontrado para o UUID:',
+            user.id
+        );
+        return null;
+    }
+
+    // 3. Retorna os dados do usuário
+    const currentUser = {
+        id: user.id,
+        id_usuario: perfil.id_usuario,
         nome: perfil.nome,
         username: perfil.username,
         email: perfil.email,
@@ -68,6 +91,10 @@ export async function azGetCurrentUser() {
         tipo_usuario: perfil.tipo_usuario,
         measurements: perfil.measurements || null
     };
+
+    console.log('[AUTH] Perfil identificado:', currentUser);
+
+    return currentUser;
 }
 
 export async function azRequireAuth() {

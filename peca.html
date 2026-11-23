@@ -450,6 +450,19 @@
         const textOrNull = el => el.value.trim() || null;
 
         saveBtn.addEventListener('click', async () => {
+            if (!currentUser || !currentUser.id) {
+                showError('Sua sessão não foi identificada. Faça login novamente.');
+                console.error('[GUARDA-ROUPA] Usuário não autenticado:', currentUser);
+                return;
+            }
+
+            // Verifica se o usuário possui cadastro na tabela usuarios
+            if (!currentUser.id_usuario) {
+                showError('Não encontramos seu cadastro. Saia e entre novamente.');
+                console.error('[GUARDA-ROUPA] ID do usuário não encontrado:', currentUser);
+                return;
+            }
+
             if (!selectedCategory || !selectedBlob) return;
 
             const nome = fields.nome.value.trim();
@@ -748,17 +761,64 @@
             ta.fontSize = cs.fontSize;
         })();
 
-        /* ---------- Início ---------- */
-        $('year').textContent = new Date().getFullYear();
-
-        currentUser = await azRequireAuth(); // sem sessão → conta.html
-        if (currentUser) {
-            if (!currentUser.id_usuario) {
-                showError('Não encontramos seu cadastro. Saia e entre novamente.');
-            } else {
-                await loadItems();
-            }
+        const yearElement = $('year');
+        if (yearElement) {
+            yearElement.textContent = new Date().getFullYear();
         }
+
+        currentUser = await azRequireAuth();
+
+        console.log('========== DIAGNÓSTICO DE AUTENTICAÇÃO ==========');
+
+        // Teste 1: verificar se existe sessão armazenada
+        const { data: sessionData, error: sessionError } =
+            await supabase.auth.getSession();
+
+        console.log('[TESTE 1] Sessão:', sessionData?.session);
+        console.log('[TESTE 1] Erro:', sessionError);
+
+        // Teste 2: verificar usuário reconhecido pelo servidor
+        const { data: authData, error: authError } =
+            await supabase.auth.getUser();
+
+        console.log('[TESTE 2] Usuário:', authData?.user);
+        console.log('[TESTE 2] Erro:', authError);
+
+        // Teste 3: buscar o perfil na tabela usuarios
+        if (authData?.user) {
+            const { data: perfil, error: perfilError } = await supabase
+                .from('usuarios')
+                .select('*')
+                .eq('auth_user_id', authData.user.id)
+                .maybeSingle();
+
+            console.log('[TESTE 3] Perfil:', perfil);
+            console.log('[TESTE 3] Erro:', perfilError);
+
+            if (perfil && !perfilError) {
+                currentUser = {
+                    id: authData.user.id,
+                    id_usuario: perfil.id_usuario,
+                    nome: perfil.nome,
+                    username: perfil.username,
+                    email: perfil.email,
+                    telefone: perfil.telefone,
+                    cpf: perfil.cpf,
+                    tipo_usuario: perfil.tipo_usuario,
+                    measurements: perfil.measurements || null
+                };
+
+                console.log('[RESULTADO] Usuário identificado:', currentUser);
+                await loadItems();
+            } else {
+                showError('Não foi possível localizar seu perfil na tabela usuarios.');
+            }
+        } else {
+            showError('O Supabase não identificou uma sessão autenticada.');
+        }
+
+        console.log('========== FIM DO DIAGNÓSTICO ==========');
+
     </script>
 
     <script type="module" src="./database/navAuth.js"></script>
