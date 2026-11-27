@@ -43,17 +43,8 @@ header {
 /* fallback usado apenas no preview do protótipo */
 .logo-broken { display: none; }
 
-.logo-fallback {
-    display: none;
-    font-family: 'Playfair Display', serif;
-    font-style: italic;
-    font-weight: 700;
-    font-size: 26px;
-    color: #C84B4B;
-    letter-spacing: 1px;
-}
 
-.logo-fallback.show { display: block; }
+.logo-fallback.show { display: none; }
 
 nav {
     display: flex;
