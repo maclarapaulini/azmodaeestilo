@@ -2,9 +2,20 @@ from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.responses import Response, HTMLResponse
 from rembg import remove, new_session
 from PIL import Image
+from fastapi.middleware.cors import CORSMiddleware
 import io
 
 app = FastAPI(docs_url=None)  # desativa o Swagger
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://127.0.0.1:5500",
+        "https://azmodaeestilo.vercel.app",
+    ],
+    allow_methods=["POST"],
+    allow_headers=["*"],
+)
 
 @app.get("/docs", response_class=HTMLResponse)
 def redoc():

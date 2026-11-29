@@ -45,6 +45,15 @@
             .gr-modal-card { grid-template-columns: 1fr; overflow-y: auto; }
             .gr-modal-photo { max-height: 45vh; }
         }
+
+        .gr-processing { margin: 14px 0 0; text-align: center; color: #777; font-size: .95rem; }
+        /* Modal "Dica de foto" */
+        .gr-tip-card { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 440px; padding: 28px; background: #fff; border-radius: 24px; box-shadow: 0 24px 60px rgba(0, 0, 0, .25); }
+        .gr-tip-card .gr-title { margin: 0; }
+        .gr-tip-card p { margin: 0; line-height: 1.55; color: #555; }
+        .gr-tip-card .btn-blog { align-self: flex-start; }
+        .gr-tip-check { display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: .95rem; }
+        .gr-tip-check input { width: 18px; height: 18px; accent-color: var(--az-accent, #c2527a); }
     </style>
 </head>
 <body>
@@ -128,6 +137,10 @@
                     <small>JPG, PNG ou WebP · até 8 MB · prefira fundo liso e peça inteira</small>
                     <input type="file" id="fileInput" accept="image/jpeg,image/png,image/webp" hidden>
                 </div>
+
+                <p class="gr-processing" id="processingStatus" role="status" aria-live="polite" hidden>
+                    Removendo o fundo da imagem… isso pode levar alguns segundos.
+                </p>
             </section>
 
             <!-- ---------- Passo 3: prévia + dados da peça ---------- -->
@@ -241,6 +254,21 @@
         </div>
     </div>
 
+    <!-- ================= Modal: Dica de foto ================= -->
+    <div class="gr-modal" id="tipModal" hidden>
+        <div class="gr-tip-card" role="dialog" aria-modal="true" aria-labelledby="tipTitle" aria-describedby="tipText">
+            <h2 class="gr-title" id="tipTitle">Dica para uma foto melhor</h2>
+            <p id="tipText">
+                Se o fundo da foto for de <strong>uma cor sólida e sem detalhes</strong>, a remoção do fundo
+                fica mais precisa. Fundos com muitos detalhes ou texturas podem atrapalhar esse processo.
+            </p>
+            <label class="gr-tip-check">
+                <input type="checkbox" id="tipDontShow">
+                <span>Não mostrar isso novamente</span>
+            </label>
+            <button type="button" class="btn-blog" id="tipContinueBtn">Entendi, escolher foto</button>
+        </div>
+    </div>
     
     <div id="footer-placeholder"></div>
     <script type="module" src="./database/layout.js"></script>
@@ -255,6 +283,8 @@
         import { azRequireAuth } from './database/perfilAuth.js';
 
         const BUCKET = 'imagens';
+        const REMOVE_BG_URL = 'http://127.0.0.1:8000/api/garments/remove-background';
+        const REMOVE_BG_TIMEOUT_MS = 90000;
 
         // Ids da tabela categorias_pecas
         const CATEGORY_IDS = { cima: 1, baixo: 2, inteira: 3, calcados: 4 };
@@ -280,6 +310,7 @@
         const dropzone = $('dropzone');
         const fileInput = $('fileInput');
         const uploadError = $('uploadError');
+        const processingStatus = $('processingStatus');
         const previewImg = $('previewImg');
         const previewTag = $('previewTag');
         const previewName = $('previewName');
@@ -346,13 +377,73 @@
             }
         }
 
+        /* ---------- Dica de foto (popup + cookie) ---------- */
+    const TIP_COOKIE = 'az_hide_bg_tip';
+    const tipModal = $('tipModal');
+    const tipDontShow = $('tipDontShow');
+    let tipLastFocused = null;
+
+    function getCookie(name) {
+        const found = document.cookie.split('; ').find(c => c.startsWith(name + '='));
+        return found ? found.split('=')[1] : null;
+    }
+
+    function setCookie(name, value, days) {
+        const secure = location.protocol === 'https:' ? '; Secure' : '';
+        document.cookie = name + '=' + value +
+            '; max-age=' + (days * 24 * 60 * 60) +
+            '; path=/; SameSite=Lax' + secure;
+    }
+
+    function openTip() {
+        tipLastFocused = document.activeElement;
+        tipDontShow.checked = false;
+        tipModal.hidden = false;
+        document.body.style.overflow = 'hidden';
+        $('tipContinueBtn').focus();
+    }
+
+    function closeTip() {
+        tipModal.hidden = true;
+        document.body.style.overflow = '';
+        if (tipLastFocused) tipLastFocused.focus();
+    }
+
+    // Ponto único de entrada para escolher a foto: mostra a dica, se ainda for o caso
+    function openFilePicker() {
+        if (isProcessing) return;
+
+        if (getCookie(TIP_COOKIE) === '1') {
+            fileInput.click();
+            return;
+        }
+        openTip();
+    }
+
+    $('tipContinueBtn').addEventListener('click', () => {
+        if (tipDontShow.checked) setCookie(TIP_COOKIE, '1', 365);
+        closeTip();
+        fileInput.click();   // dentro do clique do botão, para o navegador permitir abrir o seletor
+    });
+
+    // Clicar fora ou apertar Esc cancela (não abre o seletor e não salva o cookie)
+    tipModal.addEventListener('click', e => {
+        if (e.target === tipModal) closeTip();
+    });
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && !tipModal.hidden) closeTip();
+    });
+
         /* ---------- 2) Dropzone ---------- */
-        dropzone.addEventListener('click', () => fileInput.click());
+        dropzone.addEventListener('click', e => {
+            if (e.target === fileInput) return;   // ignora o clique que vem do input escondido
+            openFilePicker();
+        });
 
         dropzone.addEventListener('keydown', e => {
             if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                fileInput.click();
+                openFilePicker();
             }
         });
 
@@ -379,7 +470,40 @@
             if (file) handleFile(file);
         });
 
-        function handleFile(file) {
+        async function removeBackground(blob) {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), REMOVE_BG_TIMEOUT_MS);
+
+            try {
+                const form = new FormData();
+                form.append('file', blob, 'peca.jpg');
+
+                const res = await fetch(REMOVE_BG_URL, {
+                    method: 'POST',
+                    body: form,
+                    signal: controller.signal
+                });
+
+                if (!res.ok) {
+                    let detail = 'erro ' + res.status;
+                    try { detail = (await res.json()).detail || detail; } catch (_) {}
+                    throw new Error(detail);
+                }
+
+                const result = await res.blob();
+                if (!result.type.startsWith('image/')) {
+                    throw new Error('resposta inesperada da API');
+                }
+                return result;
+            } finally {
+                clearTimeout(timer);
+            }
+        }
+
+        let isProcessing = false;
+
+        async function handleFile(file) {
+            if (isProcessing) return;
             showError('');
 
             if (!ACCEPTED.includes(file.type)) {
@@ -391,19 +515,42 @@
                 return;
             }
 
-            resizeImage(file)
-                .then(blob => {
-                    if (previewUrl) URL.revokeObjectURL(previewUrl);
-                    selectedBlob = blob;
-                    selectedFileName = file.name;
-                    previewUrl = URL.createObjectURL(blob);
-                    previewImg.src = previewUrl;
-                    previewName.textContent = file.name;
-                    uploadSection.hidden = true;
-                    previewSection.hidden = false;
-                    setStep(3);
-                })
-                .catch(() => showError('Não consegui ler essa imagem. Tente outra.'));
+            isProcessing = true;
+            processingStatus.hidden = false;
+
+            try {
+                let resized;
+                try {
+                    resized = await resizeImage(file);
+                } catch {
+                    showError('Não consegui ler essa imagem. Tente outra.');
+                    return;
+                }
+
+                const cutout = await removeBackground(resized);
+
+                if (previewUrl) URL.revokeObjectURL(previewUrl);
+                selectedBlob = cutout;
+                selectedFileName = file.name;
+                previewUrl = URL.createObjectURL(cutout);
+                previewImg.src = previewUrl;
+                previewName.textContent = file.name;
+                uploadSection.hidden = true;
+                previewSection.hidden = false;
+                setStep(3);
+            } catch (error) {
+                console.error('[GUARDA-ROUPA] Erro ao remover o fundo:', error);
+                selectedBlob = null;
+                fileInput.value = '';
+                showError(
+                    error.name === 'AbortError'
+                        ? 'A remoção do fundo demorou demais. Tente novamente.'
+                        : 'Não foi possível remover o fundo da imagem: ' + (error.message || 'tente novamente')
+                );
+            } finally {
+                isProcessing = false;
+                processingStatus.hidden = true;
+            }
         }
 
         // Redimensiona e converte para JPEG (Blob) antes do upload
@@ -444,7 +591,7 @@
             previewSection.hidden = true;
             uploadSection.hidden = false;
             setStep(2);
-            fileInput.click();
+            openFilePicker();
         });
 
         const textOrNull = el => el.value.trim() || null;
@@ -483,11 +630,11 @@
             try {
                 // 1) Foto no Storage (pasta = uuid do usuário, exigido pela policy)
                 path = currentUser.id + '/' + Date.now().toString(36) +
-                       Math.random().toString(36).slice(2, 7) + '.jpg';
+                       Math.random().toString(36).slice(2, 7) + '.webp';
 
                 const { error: upError } = await supabase.storage
                     .from(BUCKET)
-                    .upload(path, selectedBlob, { contentType: 'image/jpeg', upsert: false });
+                    .upload(path, selectedBlob, { contentType: 'image/webp', upsert: false });
                 if (upError) throw upError;
 
                 // 2) Dados da peça
