@@ -386,8 +386,8 @@
             }
         );
 
-        document.getElementById('year').textContent =
-            new Date().getFullYear();
+        const anoEl = document.getElementById('year');
+        if (anoEl) anoEl.textContent = new Date().getFullYear();
 
         console.log('[CONTA] Funcionalidades visuais inicializadas.');
     </script>

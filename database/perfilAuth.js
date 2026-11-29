@@ -4,9 +4,8 @@ import { supabase } from './supaBase.js';
 // Página inicial de cada tipo de usuário (coluna tipo_usuario)
 // ---------------------------------------------------------------
 const PAGINAS_POR_TIPO = {
-    cliente: 'montar-look.html',
-    administradora: 'montar-look.html', // valor real aceito pelo CHECK da tabela
-    admin: 'montar-look.html'           // TODO: troque se a admin tiver outra página
+    cliente: 'perfil.html',
+    administradora: 'montar-look.html'
 };
 const PAGINA_PADRAO = 'perfil.html';
 
@@ -44,13 +43,11 @@ export async function azRedirecionarPorTipo(session) {
 
 export async function azGetCurrentUser() {
     // 1. Recupera o usuário autenticado no Supabase
-    const { data: { user }, error: authError } =
-        await supabase.auth.getUser();
+    const { data: { session } } = await supabase.auth.getSession();
+    const user = session?.user ?? null;
+    if (!user) return null;
 
-    if (authError) {
-        console.error('[AUTH] Erro ao identificar usuário:', authError);
-        return null;
-    }
+    console.log('[AUTH] Usuário autenticado:', user.id);
 
     if (!user) {
         console.error('[AUTH] Nenhum usuário autenticado.');
