@@ -1653,7 +1653,7 @@ footer {
 }
 
 .google-slot {
-    display: flex;
+    display: none;
     justify-content: center;
     min-height: 44px;
 }
